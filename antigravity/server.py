@@ -9,6 +9,7 @@ from .config import get_config
 from .db_store import get_db_stats, list_top_companies, search_company_contacts, upsert_contacts
 from .discovery import discover_company_pocs
 from .email_finder import extract_emails_for_pocs
+from .jobspy_source import discover_hiring_companies, is_jobspy_available
 
 EXPLORER_HTML = """<!doctype html>
 <html>
@@ -43,6 +44,14 @@ EXPLORER_HTML = """<!doctype html>
     <button onclick="runPipeline()">Find POCs &amp; Emails</button>
     <button onclick="searchDb()">Search Local DB Only</button>
   </div>
+  <div class="card">
+    <strong>JobSpy: Find Companies Actively Hiring in India</strong><br/>
+    <input id="jobTerm" placeholder="Role (blank uses selected track)" value="" />
+    <input id="jobLoc" placeholder="Location" value="India" />
+    <input id="jobLimit" type="number" value="10" style="width:70px" />
+    <label><input id="jobEnrich" type="checkbox" /> Run POC &amp; Email pipeline on top 5</label>
+    <button onclick="discoverJobs()">Find Hiring Companies</button>
+  </div>
   <pre id="out">Click a button to test the API...</pre>
   <script>
     async function runPipeline() {
@@ -64,6 +73,21 @@ EXPLORER_HTML = """<!doctype html>
     async function searchDb() {
       const q = encodeURIComponent(document.getElementById('company').value);
       const r = await fetch('/api/db/company?q=' + q);
+      document.getElementById('out').textContent = JSON.stringify(await r.json(), null, 2);
+    }
+    async function discoverJobs() {
+      document.getElementById('out').textContent = 'Searching Naukri & Indeed via JobSpy (may take 10-25s)...';
+      const r = await fetch('/api/jobs/discover', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          search_term: document.getElementById('jobTerm').value,
+          track: document.getElementById('track').value,
+          location: document.getElementById('jobLoc').value,
+          results_wanted: Number(document.getElementById('jobLimit').value || 10),
+          enrich_pocs: document.getElementById('jobEnrich').checked
+        })
+      });
       document.getElementById('out').textContent = JSON.stringify(await r.json(), null, 2);
     }
   </script>
@@ -171,6 +195,7 @@ class AntigravityHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {
                 "status": "ok",
                 "db": get_db_stats(cfg["master_db_path"]),
+                "jobspy_installed": is_jobspy_available(),
                 "configured_keys": {
                     "apollo": bool(cfg["apollo_api_key"]),
                     "hunter": bool(cfg["hunter_api_key"]),
@@ -188,6 +213,36 @@ class AntigravityHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/db/companies":
             limit = int((qs.get("limit") or ["50"])[0])
             return self._send_json(200, {"companies": list_top_companies(cfg["master_db_path"], limit=limit)})
+
+        if parsed.path == "/api/jobs/discover":
+            res = discover_hiring_companies(
+                search_term=payload.get("search_term", ""),
+                track=payload.get("track", "all_business"),
+                location=payload.get("location", "India"),
+                sites=payload.get("sites"),
+                results_wanted=payload.get("results_wanted", 15),
+                hours_old=payload.get("hours_old", 168),
+                country_indeed=payload.get("country_indeed", "India"),
+                cfg=cfg,
+            )
+            if payload.get("enrich_pocs") and res.get("companies"):
+                top_n = int(payload.get("enrich_limit", 5))
+                track = payload.get("track", "all_business")
+                save_to_db = bool(payload.get("save_to_db", False))
+                enriched = []
+                for comp_entry in res["companies"][:top_n]:
+                    enriched.append(run_company_pipeline({
+                        "company": comp_entry["company"],
+                        "domain": comp_entry["domain"],
+                        "track": track,
+                        "include_web": payload.get("include_web", True),
+                        "include_ats": payload.get("include_ats", True),
+                        "generate_patterns": payload.get("generate_patterns", True),
+                        "save_to_db": save_to_db,
+                    }, cfg=cfg))
+                res["enriched_companies"] = enriched
+            status_code = 200 if res.get("available") else 503
+            return self._send_json(status_code, res)
 
         if parsed.path == "/api/import/contacts":
             raw_rows = payload.get("contacts", [])
@@ -264,6 +319,36 @@ class AntigravityHandler(BaseHTTPRequestHandler):
                 item.setdefault("generate_patterns", payload.get("generate_patterns", True))
                 results.append(run_company_pipeline(item, cfg=cfg))
             return self._send_json(200, {"processed": len(results), "results": results})
+
+        if parsed.path == "/api/jobs/discover":
+            res = discover_hiring_companies(
+                search_term=payload.get("search_term", ""),
+                track=payload.get("track", "all_business"),
+                location=payload.get("location", "India"),
+                sites=payload.get("sites"),
+                results_wanted=payload.get("results_wanted", 15),
+                hours_old=payload.get("hours_old", 168),
+                country_indeed=payload.get("country_indeed", "India"),
+                cfg=cfg,
+            )
+            if payload.get("enrich_pocs") and res.get("companies"):
+                top_n = int(payload.get("enrich_limit", 5))
+                track = payload.get("track", "all_business")
+                save_to_db = bool(payload.get("save_to_db", False))
+                enriched = []
+                for comp_entry in res["companies"][:top_n]:
+                    enriched.append(run_company_pipeline({
+                        "company": comp_entry["company"],
+                        "domain": comp_entry["domain"],
+                        "track": track,
+                        "include_web": payload.get("include_web", True),
+                        "include_ats": payload.get("include_ats", True),
+                        "generate_patterns": payload.get("generate_patterns", True),
+                        "save_to_db": save_to_db,
+                    }, cfg=cfg))
+                res["enriched_companies"] = enriched
+            status_code = 200 if res.get("available") else 503
+            return self._send_json(status_code, res)
 
         if parsed.path == "/api/import/contacts":
             raw_rows = payload.get("contacts", [])

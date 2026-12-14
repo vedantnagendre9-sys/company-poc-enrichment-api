@@ -214,6 +214,45 @@ class TestAntigravityPipeline(unittest.TestCase):
             saved = search_company_contacts(db_file, query="Hindustan Unilever")
             self.assertEqual(saved[0]["Phone Number"], "+91 98200 12345")
 
+    @patch("antigravity.jobspy_source._scrape_jobs")
+    def test_jobspy_discover_endpoint(self, mock_scrape):
+        fake_df = MagicMock()
+        fake_df.__len__.return_value = 2
+        fake_df.to_dict.return_value = [
+            {
+                "company": "xPay",
+                "company_url": "https://xpaycheckout.com",
+                "title": "Founder's Office Intern",
+                "location": "Bengaluru",
+                "site": "naukri",
+                "job_url": "https://www.naukri.com/job-1",
+                "date_posted": "2026-12-14",
+                "emails": "careers@xpaycheckout.com",
+            },
+            {
+                "company": "Weekday",
+                "company_url": "https://weekday.works",
+                "title": "Growth Intern",
+                "location": "Bengaluru",
+                "site": "indeed",
+                "job_url": "https://in.indeed.com/job-2",
+                "date_posted": "2026-12-14",
+                "emails": float("nan"),
+            },
+        ]
+        mock_scrape.return_value = fake_df
+        code, res = self._invoke_handler(
+            "POST",
+            "/api/jobs/discover",
+            {"search_term": "Founder's Office", "location": "India", "results_wanted": 10},
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(res["available"])
+        self.assertEqual(res["unique_companies"], 2)
+        xpay_entry = [c for c in res["companies"] if c["company"] == "xPay"][0]
+        self.assertEqual(xpay_entry["posting_emails"], ["careers@xpaycheckout.com"])
+        self.assertGreaterEqual(xpay_entry["master_db_contacts_count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

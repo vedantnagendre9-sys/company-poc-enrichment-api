@@ -1,4 +1,4 @@
 requests>=2.31.0
-# Optional open-source extensions for JS-rendered websites & public job board discovery:
+python-jobspy>=1.1.0
+# Optional open-source extension for JS-rendered company pages:
 # crawl4ai>=0.4.0
-# python-jobspy>=1.1.0

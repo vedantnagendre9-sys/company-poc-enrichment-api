@@ -3,6 +3,7 @@
 import argparse
 import json
 
+from .jobspy_source import discover_hiring_companies
 from .server import run_company_pipeline, serve
 
 
@@ -26,6 +27,19 @@ def main():
     s_run.add_argument("--no-ats", action="store_true")
     s_run.add_argument("--save", action="store_true", help="Save discovered POCs back to master_internship_db.csv")
 
+    s_jobs = sub.add_parser("jobs", help="Discover hiring companies in India via JobSpy")
+    s_jobs.add_argument("--term", default="", help="Search term (defaults to track presets)")
+    s_jobs.add_argument(
+        "--track",
+        default="all_business",
+        choices=["all_business", "founders_office", "pm_intern", "supply_chain", "growth", "hr"],
+    )
+    s_jobs.add_argument("--location", default="India")
+    s_jobs.add_argument("--results", type=int, default=15)
+    s_jobs.add_argument("--sites", nargs="+", default=["indeed", "naukri"])
+    s_jobs.add_argument("--enrich", action="store_true", help="Run POC & email pipeline on top 5 companies")
+    s_jobs.add_argument("--save", action="store_true", help="Save enriched POCs to master_internship_db.csv")
+
     args = parser.parse_args()
     if args.cmd == "serve":
         serve(host=args.host, port=args.port)
@@ -38,6 +52,25 @@ def main():
             "include_ats": not args.no_ats,
             "save_to_db": args.save,
         })
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    elif args.cmd == "jobs":
+        res = discover_hiring_companies(
+            search_term=args.term,
+            track=args.track,
+            location=args.location,
+            sites=args.sites,
+            results_wanted=args.results,
+        )
+        if args.enrich and res.get("companies"):
+            res["enriched_companies"] = [
+                run_company_pipeline({
+                    "company": c["company"],
+                    "domain": c["domain"],
+                    "track": args.track,
+                    "save_to_db": args.save,
+                })
+                for c in res["companies"][:5]
+            ]
         print(json.dumps(res, indent=2, ensure_ascii=False))
 
 
