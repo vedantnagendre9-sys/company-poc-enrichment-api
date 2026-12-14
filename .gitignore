@@ -1,0 +1,13 @@
+# Environments & secrets
+.env
+antigravity/.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Keep raw exports and personal/third-party contact CSVs local (never commit private emails to public GitHub)
+raw_exports/
+*.csv
+*.xlsx
